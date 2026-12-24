@@ -1,3 +1,4 @@
+from . import _cdo_compat  # noqa: F401  (patch cdo version parsing)
 from .paths import geoglue_cache_path as cache_path
 from .paths import geoglue_data_path as data_path
 from .region import (
