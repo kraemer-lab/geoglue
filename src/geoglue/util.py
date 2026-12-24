@@ -67,10 +67,15 @@ def read_ncdf(path: str | Path) -> xr.Dataset:
 
 
 def read_geotiff(path: str | Path) -> xr.DataArray:
-    da = xr.open_dataarray(path).squeeze()
+    opened = xr.open_dataarray(path)
+    da = opened.squeeze()
     if "x" in da.coords and "y" in da.coords:
         da = da.rename({"x": "longitude", "y": "latitude"})
-    return fix_lonlat(da)
+    da = fix_lonlat(da)
+    # squeeze() and rename() drop the link to the underlying file, so
+    # pass it on to let callers release the file with da.close()
+    da.set_close(opened.close)
+    return da
 
 
 def logfmt_escape(value: str | Path | None) -> str:

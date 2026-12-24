@@ -1,3 +1,6 @@
+import os
+import shutil
+import sys
 from datetime import datetime
 
 import numpy as np
@@ -10,6 +13,7 @@ from geoglue.util import (
     get_first_monday,
     get_last_sunday,
     is_lonlat,
+    read_geotiff,
     set_lonlat_attrs,
     zero_padded_intrange,
 )
@@ -76,3 +80,25 @@ def test_find_unique_time_fails_without_any_coordinate():
     )
     with pytest.raises(ValueError, match="No time coordinate found"):
         find_unique_time_coord(ds)
+
+
+def _open_files() -> set[str]:
+    files = set()
+    for fd in os.listdir("/proc/self/fd"):
+        try:
+            files.add(os.readlink(f"/proc/self/fd/{fd}"))
+        except OSError:
+            pass
+    return files
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="uses /proc to list open files")
+def test_read_geotiff_close(tmp_path):
+    # copy so that no other test has the same file open
+    path = tmp_path / "pop.tif"
+    shutil.copy("data/SGP/sgp_pop_2015_CN_1km_R2025A_UA_v1.tif", path)
+    da = read_geotiff(path)
+    da.load()
+    assert str(path.resolve()) in _open_files()
+    da.close()
+    assert str(path.resolve()) not in _open_files()

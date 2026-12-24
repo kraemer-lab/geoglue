@@ -123,22 +123,27 @@ def compute_config(cfg: ZonalStatsConfig) -> xr.DataArray:
             raster_path.parent / f"{cfg.raster.stem}.{cfg.resample}.nc"
         )
 
-    # Resample raster to weights unless resampling = 'off'
-    if weights is not None and cfg.resample != "off":
-        griddes = CdoGriddes.from_dataset(weights)
-        assert griddes.gridtype == "lonlat"
-        print(f"resample\t{cfg.raster} -> {resampled_path}")
-        raster_path = resample(cfg.resample, raster_path, griddes, resampled_path)
+    # Close the input files once done: otherwise they stay open until
+    # interpreter shutdown, when GDAL errors raised on closing them
+    # cannot be reported and print "Error in sys.excepthook"
+    try:
+        # Resample raster to weights unless resampling = 'off'
+        if weights is not None and cfg.resample != "off":
+            griddes = CdoGriddes.from_dataset(weights)
+            assert griddes.gridtype == "lonlat"
+            print(f"resample\t{cfg.raster} -> {resampled_path}")
+            raster_path = resample(cfg.resample, raster_path, griddes, resampled_path)
 
-    # At this point, raster and weights grid should be aligned (if using weights)
-    # Run exactextract in parallel using dask across non-spatial dimensions
-    # Currently only dataarrays are supported
-    rast = xr.open_dataarray(raster_path)
-    da = zonalstats(rast, vec, cfg.operation, weights=weights)
-    timestamp = datetime.datetime.now(datetime.UTC).strftime(
-        "%Y-%m-%d %H:%M:%S UTC"
-    )
+        # At this point, raster and weights grid should be aligned (if using weights)
+        # Run exactextract in parallel using dask across non-spatial dimensions
+        # Currently only dataarrays are supported
+        with xr.open_dataarray(raster_path) as rast:
+            da = zonalstats(rast, vec, cfg.operation, weights=weights)
+            existing = rast.attrs.get("history", "")
+    finally:
+        if weights is not None:
+            weights.close()
+    timestamp = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
     new_entry = f"{timestamp}: geoglue zonalstats {cfg}"
-    existing = rast.attrs.get("history", "")
     da.attrs["history"] = (new_entry + "\n" + existing).strip()
     return da
