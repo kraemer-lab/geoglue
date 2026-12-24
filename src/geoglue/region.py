@@ -11,6 +11,7 @@ import dataclasses
 import datetime
 import logging
 import re
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -216,6 +217,33 @@ def _geoboundaries_shapefile_url(url: str, adm: int) -> str:
     return r.json()["staticDownloadLink"]
 
 
+def _extract_geoboundaries_shapefile(path_geodata: Path, iso3: str, adm: int) -> None:
+    """Extract shapefile from the nested geoBoundaries zip, if needed
+
+    geoBoundaries distributes a ``geoBoundaries-{iso3}-ADM{adm}-all.zip`` file
+    which contains a ``geoBoundaries-{iso3}-ADM{adm}.zip`` with the shapefile,
+    whose components may be named differently (e.g. ``{iso3}ADM{adm}gbOpen.shp``).
+    This extracts the shapefile components and renames them to
+    ``geoBoundaries-{iso3}-ADM{adm}.*``
+    """
+    stem = f"geoBoundaries-{iso3}-ADM{adm}"
+    if (path_geodata / f"{stem}.shp").exists():
+        return
+    inner_zip = path_geodata / f"{stem}.zip"
+    if not inner_zip.exists():
+        raise FileNotFoundError(
+            f"geoBoundaries shapefile archive not found: {inner_zip}"
+        )
+    with zipfile.ZipFile(inner_zip) as zf:
+        for member in zf.infolist():
+            if member.is_dir():
+                continue
+            suffix = Path(member.filename).suffix
+            (path_geodata / f"{stem}{suffix}").write_bytes(zf.read(member))
+    if not (path_geodata / f"{stem}.shp").exists():
+        raise FileNotFoundError(f"No shapefile found in {inner_zip}")
+
+
 def get_bbox(path: str | Path) -> Bbox:
     "Gets bounding box of a shapefile"
     data = gpd.read_file(path)
@@ -322,19 +350,19 @@ def geoboundaries(
     url = f"https://www.geoboundaries.org/api/current/gbOpen/{iso3}/"
     path_geodata = data_path / iso3 / "geoboundaries"
     path_geodata.mkdir(parents=True, exist_ok=True)
-    manifest = [path_geodata / f"geoboundaries-{iso3}-ADM{adm}.shp" for adm in [1, 2]]
-    for f in manifest:
+    admins = {i: path_geodata / f"geoBoundaries-{iso3}-ADM{i}.shp" for i in [1, 2]}
+    for adm, f in admins.items():
         if f.exists():
             continue
-        adm = int(f.stem.split("-")[-1][3:])
-        logger.info("Missing geoBoundaries data for %s, downloading data", iso3)
-        if not download_file(_geoboundaries_shapefile_url(url, adm=adm), path_geodata):
-            raise ConnectionError(
-                "geoBoundaries data download failed %s -> %s",
-                _geoboundaries_shapefile_url(url, adm=adm),
-            )
-        logger.info("geoBoundaries data downloaded to %s", path_geodata)
-    admins = {i: path_geodata / f"geoBoundaries-{iso3}-ADM{i}.shp" for i in [1, 2]}
+        if not (path_geodata / f"geoBoundaries-{iso3}-ADM{adm}.zip").exists():
+            logger.info("Missing geoBoundaries data for %s, downloading data", iso3)
+            shapefile_url = _geoboundaries_shapefile_url(url, adm=adm)
+            if not download_file(shapefile_url, path_geodata):
+                raise ConnectionError(
+                    f"geoBoundaries data download failed {shapefile_url} -> {path_geodata}"
+                )
+            logger.info("geoBoundaries data downloaded to %s", path_geodata)
+        _extract_geoboundaries_shapefile(path_geodata, iso3, adm)
     if (tzoffset := tzoffset or get_timezone(iso3, localize_date)) is None:
         raise ValueError("No unique timezone offset found or supplied")
     return Country(
